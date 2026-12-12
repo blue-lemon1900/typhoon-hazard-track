@@ -1,0 +1,19 @@
+[project]
+name = "typhoon-hazard-track"
+version = "0.1.0"
+description = "台风轨迹点数据处理与计算"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "httpx>=0.28.1",
+    "psycopg[binary]>=3.3.2,<4",
+    "sqlalchemy>=2.0.41,<2.1",
+    "tenacity>=8.5.0",
+]
+
+[project.scripts]
+typhoon-hazard-track = "typhoon_hazard_track:main"
+
+[build-system]
+requires = ["uv_build>=0.11.29,<0.12.0"]
+build-backend = "uv_build"

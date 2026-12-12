@@ -1,0 +1,119 @@
+# 台风轨迹数据采集与导入
+
+从中央气象台采集年度台风列表和轨迹详情，将台风、实况点、预报点和风圈半径导入 PostgreSQL。项目使用 Python 3.13 和 uv，采集使用 HTTPX 与 Tenacity，入库使用 SQLAlchemy 2 和 Psycopg 3。
+
+**已有四张表和完整原始数据时**，可直接跳到[导入数据库](#导入数据库)。所有终端命令都在项目根目录执行。
+
+## 准备环境
+
+```sh
+uv sync --locked
+```
+
+程序连接 `typhoon_hazard` 数据库，使用角色 `typhoon_user`，按 `typhoon,public` 的顺序查找表。主机、端口和连接选项见 [database.py](src/typhoon_hazard_track/database.py)。密码从环境变量 `DB_PASSWORD` 读取。
+
+## 建表与授权
+
+### 首次建表
+
+项目使用 PostgreSQL 19 和 PostGIS。连接到 `typhoon_hazard` 后，使用具备相应权限的角色准备模式和扩展。
+
+```sql
+CREATE SCHEMA IF NOT EXISTS typhoon;
+CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public;
+SET search_path TO typhoon, public;
+```
+
+建表脚本使用未限定模式的表名。请在设置好 `search_path` 的同一会话中按顺序执行以下脚本。四张表已存在时直接检查授权。
+
+| 顺序 | 脚本 | 创建的表 |
+| --- | --- | --- |
+| 1 | [typhoon_list.sql](sql/typhoon_list.sql) | 台风列表 `typhoon_list` |
+| 2 | [typhoon_tracks.sql](sql/typhoon_tracks.sql) | 实况点 `typhoon_observation`、预报点 `typhoon_forecast` |
+| 3 | [typhoon_wind_radius.sql](sql/typhoon_wind_radius.sql) | 风圈半径 `typhoon_wind_radius` |
+
+### 已有表和未来新表的权限
+
+使用有授权权限的建表角色执行 [typhoon_privileges.sql](sql/typhoon_privileges.sql)。脚本授予 `typhoon_user` 对 `typhoon` 模式的 `USAGE` 权限，以及该模式下所有现有表的 `SELECT`、`INSERT`、`UPDATE`、`DELETE` 权限。
+
+脚本中的 `ALTER DEFAULT PRIVILEGES` 让**当前建表角色**以后在 `typhoon` 模式下创建的表自动获得相同授权。若有多个建表角色，每个角色都需执行一次这条默认授权语句。
+
+## 采集数据
+
+以 2024 年为例，先下载年度列表，再用列表中的中央气象台记录 ID（`nmc_id`）逐场获取轨迹详情。
+
+```sh
+uv run scripts/fetch_typhoon_list.py --year 2024
+uv run scripts/fetch_typhoon_tracks.py --year 2024
+```
+
+年度列表脚本默认年份为 2024。轨迹脚本默认遍历本地全部年度列表，复用已有详情并下载缺失文件。采集中断后可再次执行同一命令。
+
+| 需求 | 命令 |
+| --- | --- |
+| 补齐所有年度的轨迹详情 | `uv run scripts/fetch_typhoon_tracks.py` |
+| 获取本地列表中的指定台风 | `uv run scripts/fetch_typhoon_tracks.py --id 3276378` |
+| 重新下载指定台风的详情 | `uv run scripts/fetch_typhoon_tracks.py --id 3276378 --force` |
+| 离线重新解析已有详情 | `uv run scripts/fetch_typhoon_tracks.py --offline` |
+
+`--id` 要求该记录已出现在本地列表中。示例 `3276378` 来自 2025 年列表。`--offline` 只处理已有详情，`--force` 会重新下载，两者互斥。
+
+| 文件 | 内容和用途 |
+| --- | --- |
+| `data/raw/list_YYYY.json` | 年度台风列表，决定导入范围 |
+| `data/raw/view_<nmc_id>.json` | 每场台风的原始详情，包含实况、预报和风圈数据 |
+| `data/processed/tracks_<nmc_id>.json` | 轨迹脚本生成的结构化结果，便于核对字段 |
+
+Git 默认忽略这两个目录中的本地数据文件。导入程序只读取 `data/raw/`，并在内存中重新解析原始数据。
+
+## 导入数据库
+
+**执行前确认导入范围。** 入口会读取 `data/raw/` 下的全部年度列表。每条列表记录都需要有对应的详情文件。采集时指定的 `--year` 或 `--id` 只影响当次采集。
+
+已设置 `DB_PASSWORD` 时直接运行以下命令。
+
+```sh
+uv run typhoon-hazard-track
+```
+
+也可以在 zsh 中隐藏输入密码，运行完毕后清除变量。
+
+```zsh
+read -rs 'DB_PASSWORD?数据库密码：'
+echo
+export DB_PASSWORD
+uv run typhoon-hazard-track
+unset DB_PASSWORD
+```
+
+使用 PyCharm 时，选择 `.venv/bin/python`，将工作目录设为项目根目录，在运行配置中设置 `DB_PASSWORD`，然后运行 [main.py](main.py)。
+
+### 重复导入与冲突
+
+一次运行使用一个事务。程序跳过内容相同的记录，补齐缺失记录，提交成功后打印各表的新增和跳过数量。遇到同键内容冲突、库内重复匹配、详情文件缺失或状态无法识别时，整批回滚。
+
+| 数据 | 匹配依据 |
+| --- | --- |
+| 台风 | 列表年份和 `nmc_id` |
+| 实况点 | 同一台风内的 `nmc_point_id` |
+| 预报点 | 同一台风内的实况点、预报机构、起报时间和预报时效 |
+| 风圈 | 同一台风内的实况点和风圈代码 |
+
+导入命令只执行查询和新增。刷新接口数据后，若同一台风的状态从 `start` 变为 `stop`，程序会报告 `status` 冲突。请根据提示核对来源文件和库内记录，确定处理方式后再重跑。匹配逻辑见 [importer.py](src/typhoon_hazard_track/importer.py)。
+
+## 数据约定
+
+- 各表使用独立的 `varchar(36)` 主键，默认由 PostgreSQL 生成 UUIDv7。应用通过 `typhoon_id` 关联台风，通过 `observation_id` 关联所属实况点。来源点 ID 可能跨台风重复。
+- 列表保留 `nameless` 记录。`start` 对应进行中（0），`stop` 对应已结束（1）。
+- 时间统一按 UTC 解析。预报目标时间等于起报时间加上预报时效，时效单位为小时。
+- 风圈按 `30KTS`、`50KTS`、`64KTS` 分别映射为 7、10、12 级，按东北、东南、西南、西北记录半径，单位为千米。
+- 实况表和预报表的 `geom` 由经纬度自动生成，类型为 `geometry(Point, 4326)`，并建立 GiST 索引。经度保留接口原值，例如 `190.9`。地图框选时需让选区与轨迹采用相同的经度范围。
+
+## 常见问题
+
+| 现象 | 排查方法 |
+| --- | --- |
+| `No route to host` | 检查运行终端所在网络能否访问配置的数据库主机和端口。macOS 用户可检查终端或 IDE 的本地网络权限。 |
+| `password authentication failed` | 确认当前终端或 PyCharm 运行配置中的 `DB_PASSWORD` 与数据库角色匹配。 |
+| `permission denied for table` | 核对表所在模式、表所有者及当前角色。若表在 `typhoon` 模式下，按[建表与授权](#建表与授权)检查授权。 |
+| 缺少 `view_*.json` | 运行轨迹采集脚本补齐缺失详情，检查输出中的失败 ID，再重新导入。 |
