@@ -357,6 +357,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
+    { name = "numpy" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pyproj" },
     { name = "shapely" },
@@ -367,6 +368,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.28.1" },
+    { name = "numpy", specifier = ">=2.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.2,<4" },
     { name = "pyproj", specifier = ">=3.8.0" },
     { name = "shapely", specifier = ">=2.2.0" },
