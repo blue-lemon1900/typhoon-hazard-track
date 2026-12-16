@@ -6,7 +6,7 @@ import numpy as np
 
 from typhoon_hazard_track.impact_importer import COLUMNS
 from typhoon_hazard_track.station_impact import (
-    THRESHOLDS, compute_impacts, hazard, holland, make_fix,
+    THRESHOLDS, compute_impacts, hazard, holland, make_fix, normalize_hazard_indices,
 )
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
@@ -23,6 +23,19 @@ def site(lon=0, lat=0):
 
 
 class ImpactTests(unittest.TestCase):
+    def test_normalize_hazard_indices(self):
+        for scores, expected in [
+            ([20, None, 30, 50], [0, None, 0.333333, 1]),
+            ([12, 12, None], [0, 0, None]),
+            ([None, None], [None, None]),
+            ([0, 20, 40], [0, 0.5, 1]),
+        ]:
+            with self.subTest(scores=scores):
+                rows = [{"hazard_index": score} for score in scores]
+                normalize_hazard_indices(rows)
+                self.assertEqual([r["hazard_index_normalized"] for r in rows], expected)
+                self.assertEqual([r["hazard_index"] for r in rows], scores)
+
     def test_midpoint_and_repeated_passage(self):
         track = [fix(i, x, rings={"30KTS": (100,) * 4})
                  for i, x in [(0, -2), (4, 2), (8, -2)]]
@@ -41,6 +54,8 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(far["wind_7_duration_h"], 0)
         self.assertEqual(far["max_wind_level"], 0)
         self.assertGreater(near["hazard_index"], far["hazard_index"])
+        self.assertEqual(near["hazard_index_normalized"], 1)
+        self.assertEqual(far["hazard_index_normalized"], 0)
 
     def test_quadrants_and_zero_radius(self):
         track = [fix(i, rings={"30KTS": (50, 0, 0, 50)}) for i in (0, 6)]
@@ -58,6 +73,7 @@ class ImpactTests(unittest.TestCase):
         self.assertIsNone(row["max_wind_level"])
         self.assertEqual(row["wind_10_duration_h"], 0)
         self.assertIsNotNone(row["hazard_index"])
+        self.assertEqual(row["hazard_index_normalized"], 0)
         self.assertEqual(row["wind_radius_point_count"], 0)
 
     def test_gap_and_no_wind(self):
@@ -66,6 +82,7 @@ class ImpactTests(unittest.TestCase):
         self.assertGreater(rows[0]["min_distance_km"], 220)
         self.assertIsNone(rows[0]["wind_12_duration_h"])
         self.assertIsNone(rows[0]["hazard_index"])
+        self.assertIsNone(rows[0]["hazard_index_normalized"])
         track = [fix(0, wind=None), fix(1, wind=None)]
         rows, _ = compute_impacts("t", [site()], track)
         self.assertIsNone(rows[0]["estimated_max_wind_speed_ms"])

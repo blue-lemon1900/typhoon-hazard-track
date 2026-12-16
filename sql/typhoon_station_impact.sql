@@ -31,6 +31,7 @@ CREATE TABLE typhoon_station_impact (
     estimated_min_pressure_hpa   numeric(7,2),
     estimated_min_pressure_at    timestamptz,
     hazard_index                 numeric(10,4),
+    hazard_index_normalized      numeric(7,6) CHECK (hazard_index_normalized BETWEEN 0 AND 1),
     hazard_level                 smallint,
 
     observation_count            integer NOT NULL CHECK (observation_count >= 0),
@@ -74,6 +75,7 @@ COMMENT ON COLUMN typhoon_station_impact.estimated_max_wind_at IS '站点所在�
 COMMENT ON COLUMN typhoon_station_impact.estimated_min_pressure_hpa IS '整场台风期间站点所在地的估算最低气压，单位为百帕';
 COMMENT ON COLUMN typhoon_station_impact.estimated_min_pressure_at IS '站点所在地估算最低气压出现时刻';
 COMMENT ON COLUMN typhoon_station_impact.hazard_index IS '单场台风对站点的综合危险性指数';
+COMMENT ON COLUMN typhoon_station_impact.hazard_index_normalized IS '单场台风各站点综合危险性指数的 Min-Max 归一化值，范围 0 至 1，有效指数相同时记 0，缺失时留空';
 COMMENT ON COLUMN typhoon_station_impact.hazard_level IS '单场台风对站点的综合危险性等级';
 
 COMMENT ON COLUMN typhoon_station_impact.observation_count IS '本场台风参与计算的实测轨迹点数';

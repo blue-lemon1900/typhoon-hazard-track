@@ -52,7 +52,7 @@ COLUMNS = (
     "wind_7_first_at", "wind_7_last_at", "wind_10_first_at", "wind_10_last_at",
     "wind_12_first_at", "wind_12_last_at", "estimated_max_wind_speed_ms",
     "estimated_max_wind_at", "estimated_min_pressure_hpa", "estimated_min_pressure_at",
-    "hazard_index", "hazard_level", "observation_count", "wind_radius_point_count",
+    "hazard_index", "hazard_index_normalized", "hazard_level", "observation_count", "wind_radius_point_count",
     "calculation_version",
 )
 UPSERT = text(f"""

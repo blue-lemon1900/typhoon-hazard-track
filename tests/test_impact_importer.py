@@ -68,7 +68,8 @@ class ImportTests(unittest.TestCase):
     def records(self):
         with self.engine.connect() as con:
             return con.exec_driver_sql("""
-                SELECT id,station_id,wind_7_duration_h FROM typhoon.typhoon_station_impact
+                SELECT id,station_id,wind_7_duration_h,hazard_index_normalized
+                FROM typhoon.typhoon_station_impact
                 ORDER BY station_id
             """).all()
 
@@ -81,10 +82,12 @@ class ImportTests(unittest.TestCase):
             original = self.records()
             self.assertGreater(original[0][2], 0)
             self.assertEqual(original[1][2], 0)
+            self.assertEqual([r[3] for r in original], [1, 0])
             with self.engine.begin() as con:
                 con.exec_driver_sql("DELETE FROM typhoon.typhoon_wind_radius")
+                con.exec_driver_sql("UPDATE typhoon.typhoon_observation SET wind_speed_ms = NULL")
             self.assertEqual(run_impacts(self.engine), 2)
-            self.assertEqual(self.records(), [(key, sid, None) for key, sid, _ in original])
+            self.assertEqual(self.records(), [(r[0], r[1], None, None) for r in original])
 
     def test_rollback_if_later_storm_has_no_track(self):
         with self.engine.begin() as con:

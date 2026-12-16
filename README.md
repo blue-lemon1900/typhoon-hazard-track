@@ -190,7 +190,7 @@ uv run scripts/detect_region_entries.py
 ## 台风站点影响统计表
 
 按上文设置 `search_path` 后执行 [typhoon_station_impact.sql](sql/typhoon_station_impact.sql)。
-已建表时直接运行统计脚本。先设置 `DB_PASSWORD`，在项目根目录执行只读试算。
+已有表需确保包含 `hazard_index_normalized` 列。先设置 `DB_PASSWORD`，在项目根目录执行只读试算。
 
 ```sh
 uv sync --locked
@@ -209,7 +209,7 @@ uv run scripts/calculate_station_impact.py
 所有台风在同一事务内按 `(typhoon_id, station_id)` 新增或更新，保留主键，
 刷新计算时间和版本，缺失指标也会覆盖为 NULL。失败整批回滚，未入选的旧记录保持原样。
 
-### 三阶段试算方法（holland-trial-v1）
+### 三阶段试算方法（holland-trial-v2）
 
 1. **距离和风圈**。按观测时间连接相隔不超过 6 小时的实测点，沿球面短弧匀速移动，
    求站点到弧段及实测端点的最短距离。最近时刻中心气压、风速和移速按时间线性插值，
@@ -225,6 +225,10 @@ uv run scripts/calculate_station_impact.py
 3. **综合危险性**。Vmax 为站点模型峰值风速（m/s），H 为模型风速达到 30 节的累计小时数。
    指数为 `70 × min(Vmax / 50, 1) + 30 × min(H / 24, 1)`，保留四位小数。
    等级 1 至 5 的分界为 20、40、60、80，达到分界值进入上一级。仅用于模拟趋势比较。
+   每场台风按全部站点的有效 `hazard_index` 求最小值和最大值，计算
+   `hazard_index_normalized = (指数 − 最小值) / (最大值 − 最小值)`，保留六位小数。
+   有效指数全部相同时记 0，缺失值不参与计算且归一化结果留空。
+   归一化值用于比较同一场台风下各站点的相对危险性，跨台风比较仍使用原指数。
 
 缺圈时，只有中心附近最大风速低于该阈值才判定未覆盖。已报的零半径保留。
 某等级有未知时段时，该等级累计时长及首末时间均留空。超过 6 小时的间隔会使

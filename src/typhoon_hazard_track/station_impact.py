@@ -17,7 +17,7 @@ ENV_HPA = 1010.0
 DEFAULT_RMW_KM = 30.0
 MAX_GAP = timedelta(hours=6)
 STEP_SECONDS = 300
-VERSION = "holland-trial-v1"
+VERSION = "holland-trial-v2"
 
 
 @dataclass
@@ -92,6 +92,22 @@ def hazard(peak, hours):
         return None, None
     score = round(float(70 * min(peak / 50, 1) + 30 * min(hours / 24, 1)), 4)
     return score, min(5, int(score // 20) + 1)
+
+
+def normalize_hazard_indices(rows: list[dict]) -> None:
+    """使用同一场台风全部站点的有效指数做 Min-Max 归一化。"""
+    scores = [row["hazard_index"] for row in rows if row["hazard_index"] is not None]
+    minimum = min(scores, default=0)
+    span = max(scores, default=0) - minimum
+    for row in rows:
+        score = row["hazard_index"]
+        if score is None:
+            normalized = None
+        elif span == 0:
+            normalized = 0.0
+        else:
+            normalized = round((score - minimum) / span, 6)
+        row["hazard_index_normalized"] = normalized
 
 
 def closest_fields(fixes, index, fraction, center, distance):
@@ -271,6 +287,7 @@ def compute_impacts(typhoon_id, stations, observations):
             hazard_index=score, hazard_level=grade, observation_count=len(fixes),
             wind_radius_point_count=ring_count, calculation_version=VERSION,
         ))
+    normalize_hazard_indices(rows)
     warnings = []
     if broken:
         warnings.append(f"{broken} 段实测间隔超过 6 小时，已断开")
