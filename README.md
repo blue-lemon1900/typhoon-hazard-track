@@ -18,7 +18,45 @@
 uv sync --locked
 ```
 
-程序连接 `typhoon_hazard` 数据库，使用角色 `typhoon_user`，按 `typhoon,public` 的顺序查找表。主机、端口和连接选项见 [database.py](src/typhoon_hazard_track/database.py)。密码从环境变量 `DB_PASSWORD` 读取。
+需要访问数据库的命令连接 `typhoon_hazard` 数据库，使用角色 `typhoon_user`，按 `typhoon,public` 的顺序查找表。主机、端口和连接选项见 [database.py](src/typhoon_hazard_track/database.py)。密码从环境变量 `DB_PASSWORD` 读取。
+
+## 启动 HTTP 服务
+
+使用 Uvicorn 启动 [FastAPI 应用](src/typhoon_hazard_track/api.py)，响应结构由 Pydantic 定义。启动服务不会执行数据导入，无需设置 `DB_PASSWORD`。
+
+```sh
+uv run uvicorn typhoon_hazard_track.api:app
+```
+
+默认监听 `127.0.0.1:8000`，仅供本机调用。开发时可在命令末尾加 `--reload`。在另一个终端验证连通性，或用同机 Java 客户端向同一地址发送 GET 请求。
+
+```sh
+curl http://127.0.0.1:8000/health
+```
+
+成功时返回 HTTP 200 和 `{"status":"ok"}`，仅表示 HTTP 服务可响应。可在 [Swagger UI](http://127.0.0.1:8000/docs) 中调试接口，或通过 [OpenAPI JSON](http://127.0.0.1:8000/openapi.json) 查看接口定义。
+
+Java 11 及以上版本可用 JDK 自带的 `HttpClient`。直连 Uvicorn 时指定 HTTP/1.1，可避免客户端尝试升级到 HTTP/2 时产生的服务端警告。
+
+```java
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+
+class HealthCheck {
+    public static void main(String[] args) throws Exception {
+        var client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:8000/health"))
+                .timeout(Duration.ofSeconds(5))
+                .GET()
+                .build();
+        var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        System.out.println(response.statusCode() + " " + response.body());
+    }
+}
+```
 
 ## 建表与授权
 
