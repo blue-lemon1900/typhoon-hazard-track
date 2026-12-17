@@ -23,3 +23,6 @@ wheels/
 
 # Local track data
 /data/
+
+# Local interface documentation
+/docs/

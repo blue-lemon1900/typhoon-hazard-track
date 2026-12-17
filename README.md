@@ -22,7 +22,7 @@ uv sync --locked
 
 ## 启动 HTTP 服务
 
-使用 Uvicorn 启动 [FastAPI 应用](src/typhoon_hazard_track/api.py)，响应结构由 Pydantic 定义。启动服务不会执行数据导入，无需设置 `DB_PASSWORD`。
+使用 Uvicorn 启动 [FastAPI 应用](src/typhoon_hazard_track/api.py)。启动服务不会执行数据导入。仅使用健康检查时无需数据库密码。要导出 GeoTIFF，请在启动前为 Python 服务设置 `DB_PASSWORD`。
 
 ```sh
 uv run uvicorn typhoon_hazard_track.api:app
@@ -57,6 +57,69 @@ class HealthCheck {
     }
 }
 ```
+
+### Java 调用 GeoTIFF 导出接口
+
+`POST /api/typhoons/{typhoon_id}/hazard-geotiff?resolution_m=1000`
+完整参数、错误响应和 Java 下载示例见[GeoTIFF 接口说明](docs/hazard-geotiff-api.md)。
+
+路径参数使用 `typhoon_list.id`，可选查询参数 `resolution_m` 是正整数米，默认 1000。请求无需正文。
+每次请求都会重新读取站点数据并计算。服务端将文件保存到
+`data/processed/hazard_index_normalized_<台风ID>_<分辨率>m.tif`，同名文件在成功后原子替换。
+成功时返回 HTTP 200、`Content-Type: image/tiff` 和带文件名的 `Content-Disposition`。Java 端可直接保存响应流，无需挂载 Python 的目录。
+
+```sh
+curl --fail --request POST --output hongxia.tif \
+  'http://127.0.0.1:8000/api/typhoons/01a26b21-19a4-79df-8809-06696e5a3919/hazard-geotiff?resolution_m=1000'
+```
+
+Java 11 及以上版本可按以下示例下载。错误响应为 JSON，先检查状态码再写文件。
+
+```java
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
+
+class DownloadHazard {
+    public static void main(String[] args) throws Exception {
+        String id = "01a26b21-19a4-79df-8809-06696e5a3919";
+        int resolution = 1000;
+        String url = "http://127.0.0.1:8000/api/typhoons/" + id
+                + "/hazard-geotiff?resolution_m=" + resolution;
+        var client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+        var request = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofMinutes(2))
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build();
+        var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        try (var body = response.body()) {
+            if (response.statusCode() != 200) {
+                throw new IOException("HTTP " + response.statusCode() + " "
+                        + new String(body.readAllBytes(), StandardCharsets.UTF_8));
+            }
+            Path file = Path.of("hazard_" + id + "_" + resolution + "m.tif");
+            Files.copy(body, file, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+}
+```
+
+| HTTP 状态码 | 说明 |
+| --- | --- |
+| 404 | 该台风没有站点影响记录 |
+| 422 | 参数无效或站点数据不满足插值条件 |
+| 500 | 计算或文件读写失败 |
+| 503 | 服务端未配置数据库密码或查询失败 |
+
+每个 Uvicorn 工作进程一次计算一场台风，其他导出请求会等待。分辨率数值越小，计算和下载通常越耗时。
+接口未配置鉴权。跨主机调用时，请将服务绑定到受信任的内网地址，Java 端使用该地址访问。
 
 ## 建表与授权
 
@@ -277,3 +340,30 @@ uv run scripts/calculate_station_impact.py
 地图查询通过 `station_id` 关联站点坐标，按单场 `typhoon_id` 提取 `hazard_index`。
 站点模型峰值风速使用 `estimated_max_wind_speed_ms`，`closest_wind_speed_ms`
 表示最接近站点时的台风中心附近最大风速。
+
+## 按台风导出广东省危险性指数 GeoTIFF
+
+先运行 `uv sync --locked`，设置 `DB_PASSWORD`。指定的台风需要在
+`typhoon.typhoon_station_impact` 中已有 `hazard_index_normalized` 数据。
+脚本只读数据库，按 `typhoon_id` 选择一场台风，通过 `station_id` 取得站点经纬度。
+`--typhoon-id` 使用本库的 `typhoon_list.id`，与台风编号和 `nmc_id` 不同。
+
+以本库红霞（2612）为例，默认像元边长为 1000 米。可用 `--resolution-m 500` 改为 500 米。
+
+```sh
+uv run scripts/export_hazard_geotiff.py --typhoon-id 01a26b21-19a4-79df-8809-06696e5a3919
+```
+
+结果保存在 `data/processed/hazard_index_normalized_<台风ID>_<分辨率>m.tif`。
+同一台风和分辨率再次导出时，写完后原子替换同名文件。可用 QGIS 打开，或运行以下命令查看元数据。
+
+```sh
+uv run rio info data/processed/hazard_index_normalized_01a26b21-19a4-79df-8809-06696e5a3919_1000m.tif
+```
+
+- **站点与缺值**。保留零值，跳过空指数并报告数量。有效站点不足 3 个、坐标重复或共线、关联站点缺失时中止。全部有效指数相同时直接填充该常量。
+- **空间参考**。复用 `data/geojson/广东省-省级.geojson`，在内存中由 GCJ-02 近似转为 WGS84。站点与边界均投影到广东省兰伯特等角圆锥坐标系，中央经线 113.5°E，原点纬度 23°N，标准纬线 21°N、25°N，假东、假北均为 500000 米。投影参数内嵌在文件中。
+- **插值**。用 SciPy 对半个站网跨度内的站点对按距离分 20 组，以样本方差为基台、块金为零，拟合 Matérn 3/2 半变异函数。对每个像元中心使用最近的最多 16 个站点求解普通克里金方程。超出 0–1 的估值截到最近端点，终端报告限幅数量。
+- **栅格**。Rasterio 输出单波段 Float32 GeoTIFF，采用分块存储和 DEFLATE 无损压缩。像元中心在省界外或孔洞内时写 NoData（`-9999`）。波段名为 `hazard_index_normalized`，表示同场台风内的相对危险性，不能直接用于跨台风比较。
+
+站点数据来自模拟计算。站网边缘及缺少站点的岛屿可能涉及外推，减小像元尺寸不会增加观测信息。
